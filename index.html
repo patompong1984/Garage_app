@@ -15,6 +15,11 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
 
+    <!-- Firebase SDK (Compat) -->
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
     <style>
         body { font-family: 'Prompt', sans-serif; background-color: #f1f5f9; color: #1e293b; -webkit-tap-highlight-color: transparent; }
         .font-sarabun { font-family: 'Sarabun', sans-serif; }
@@ -51,8 +56,57 @@
 </head>
 <body class="antialiased selection:bg-blue-600 selection:text-white">
 
+    <!-- ================= CLOUD LOGIN SCREEN ================= -->
+    <div id="cloud-auth-screen" style="z-index: 10000;" class="fixed inset-0 bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 text-white flex flex-col items-center justify-center p-4 overflow-y-auto no-print">
+        <div class="w-full max-w-sm bg-slate-900/90 border border-slate-700/80 rounded-3xl p-6 sm:p-7 shadow-2xl space-y-5 my-auto">
+            <div class="text-center space-y-2">
+                <div class="w-16 h-16 rounded-2xl bg-blue-600/20 border border-blue-500/40 flex items-center justify-center mx-auto shadow-lg shadow-blue-600/20">
+                    <i class="fa-solid fa-cloud text-3xl text-blue-400"></i>
+                </div>
+                <h1 id="auth-shop-name" class="text-xl font-bold text-white">อู่ช่างเปี๊ยก by ครูเอ้</h1>
+                <p class="text-xs text-slate-300">เข้าสู่ระบบ Firebase Cloud เพื่อซิงก์ข้อมูลข้ามอุปกรณ์</p>
+            </div>
+
+            <div id="cloud-auth-loading" class="text-center py-4 space-y-2">
+                <i class="fa-solid fa-circle-notch fa-spin text-2xl text-blue-400"></i>
+                <p class="text-xs text-slate-300">กำลังตรวจสอบสถานะการเชื่อมต่อ...</p>
+            </div>
+
+            <form id="cloud-auth-form" onsubmit="handleCloudLogin(event)" class="hidden space-y-3.5">
+                <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">อีเมล (Email)</label>
+                    <input type="email" id="cloud-login-email" required autocomplete="email" placeholder="กรอกอีเมลที่ตั้งไว้ใน Firebase" class="w-full px-3.5 py-2.5 bg-slate-800 border border-slate-600 rounded-xl text-sm text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">รหัสผ่าน (Password)</label>
+                    <div class="relative">
+                        <input type="password" id="cloud-login-password" required autocomplete="current-password" placeholder="••••••••" class="w-full px-3.5 py-2.5 pr-10 bg-slate-800 border border-slate-600 rounded-xl text-sm text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        <button type="button" onclick="toggleCloudPassword()" class="absolute right-3 top-2.5 text-slate-400 hover:text-white text-sm" title="แสดง/ซ่อนรหัสผ่าน">
+                            <i id="cloud-eye-icon" class="fa-solid fa-eye"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <div id="cloud-auth-error" class="hidden bg-rose-500/20 border border-rose-500/50 text-rose-200 text-xs p-3 rounded-xl flex items-start gap-2">
+                    <i class="fa-solid fa-circle-exclamation mt-0.5 flex-shrink-0"></i>
+                    <span id="cloud-auth-error-text">เข้าสู่ระบบไม่สำเร็จ</span>
+                </div>
+
+                <button type="submit" id="cloud-login-submit" class="w-full py-3 bg-blue-600 hover:bg-blue-500 active:scale-95 text-white font-bold text-sm rounded-xl shadow-lg shadow-blue-600/30 transition-all flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-right-to-bracket"></i><span>เข้าสู่ระบบ Cloud</span>
+                </button>
+
+                <div class="pt-2 border-t border-slate-800 text-center">
+                    <button type="button" onclick="continueOfflineMode()" class="text-xs text-slate-400 hover:text-slate-200 underline">
+                        ใช้งานแบบออฟไลน์เฉพาะเครื่องนี้ชั่วคราว
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- ================= PIN LOCK ================= -->
-    <div id="pin-lock-screen" style="z-index: 9999;" class="fixed inset-0 bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 text-white flex flex-col items-center justify-center p-4 select-none overflow-y-auto no-print">
+    <div id="pin-lock-screen" style="z-index: 9999;" class="hidden fixed inset-0 bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 text-white flex flex-col items-center justify-center p-4 select-none overflow-y-auto no-print">
         <div class="w-full max-w-xs sm:max-w-sm flex flex-col items-center text-center my-auto">
             <div class="relative mb-4">
                 <div class="w-20 h-20 rounded-3xl bg-blue-600/20 border border-blue-500/40 flex items-center justify-center shadow-2xl shadow-blue-600/30">
@@ -115,7 +169,7 @@
                             </div>
                             <div class="min-w-0">
                                 <h1 id="sidebar-shop-name" class="font-bold text-sm sm:text-base leading-tight text-white truncate">อู่ช่างเปี๊ยก by ครูเอ้</h1>
-                                <p class="text-[11px] text-slate-400 truncate">ระบบบริหารจัดการอู่ซ่อมรถ</p>
+                                <p id="mobile-cloud-badge" class="text-[10px] text-amber-400 truncate">กำลังเชื่อมต่อ Cloud...</p>
                             </div>
                         </div>
                         <div class="flex items-center gap-1.5 lg:hidden flex-shrink-0">
@@ -148,7 +202,7 @@
                         </button>
                         <div class="mt-2 pt-3 border-t border-slate-800 space-y-1.5">
                             <button type="button" onclick="openShopSettingsModal()" class="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all text-slate-300 hover:bg-slate-800 hover:text-white">
-                                <i class="fa-solid fa-gear w-5 text-center"></i><span>ตั้งค่าอู่ / PIN / สำรองข้อมูล</span>
+                                <i class="fa-solid fa-gear w-5 text-center"></i><span>ตั้งค่าอู่ / Cloud / PIN</span>
                             </button>
                             <button type="button" onclick="lockApp()" class="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all bg-amber-500/15 text-amber-300 hover:bg-amber-500 hover:text-slate-950 border border-amber-500/30">
                                 <i class="fa-solid fa-lock w-5 text-center"></i><span>ล็อกหน้าจอ (Lock)</span>
@@ -156,11 +210,12 @@
                         </div>
                     </nav>
                 </div>
-                <div class="hidden lg:block p-4 m-3 bg-slate-800/60 rounded-xl border border-slate-700/50 text-xs text-slate-400">
-                    <div class="flex items-center gap-2 text-emerald-400 font-medium mb-1">
-                        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>ระบบพร้อมใช้งาน
+                <div class="hidden lg:block p-4 m-3 bg-slate-800/60 rounded-xl border border-slate-700/50 text-xs text-slate-400 space-y-1.5">
+                    <div id="sidebar-cloud-status" class="flex items-center gap-2 text-amber-400 font-medium">
+                        <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span><span>กำลังเชื่อมต่อ Cloud...</span>
                     </div>
-                    <p>ล็อกอัตโนมัติเมื่อไม่ได้ใช้งาน 10 นาที</p>
+                    <p id="sidebar-cloud-email" class="text-[11px] text-slate-400 truncate">-</p>
+                    <p class="text-[11px] text-slate-500">ล็อกอัตโนมัติเมื่อไม่ใช้งาน 10 นาที</p>
                 </div>
             </aside>
 
@@ -686,10 +741,27 @@
     <div id="settings-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-40 hidden flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto no-print">
         <div class="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden my-auto">
             <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
-                <h3 class="font-bold text-base sm:text-lg flex items-center gap-2"><i class="fa-solid fa-gear text-blue-400"></i> ตั้งค่าอู่ รหัส PIN และสำรองข้อมูล</h3>
+                <h3 class="font-bold text-base sm:text-lg flex items-center gap-2"><i class="fa-solid fa-gear text-blue-400"></i> ตั้งค่าอู่ Cloud PIN และสำรองข้อมูล</h3>
                 <button type="button" onclick="closeModal('settings-modal')" class="text-slate-400 hover:text-white w-8 h-8 rounded-lg bg-slate-800 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button>
             </div>
             <div class="p-5 space-y-4 max-h-[78vh] overflow-y-auto">
+                <!-- บัญชี Firebase Cloud -->
+                <div class="p-3.5 bg-emerald-50/80 border border-emerald-200 rounded-2xl space-y-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                        <h4 class="font-bold text-xs sm:text-sm text-emerald-900 flex items-center gap-1.5"><i class="fa-solid fa-cloud text-emerald-600"></i> การเชื่อมต่อ Firebase Cloud</h4>
+                        <span id="set-cloud-badge" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">ออนไลน์</span>
+                    </div>
+                    <p id="set-cloud-account" class="text-xs text-slate-700">บัญชี: -</p>
+                    <div class="flex flex-wrap gap-2 pt-1">
+                        <button type="button" onclick="forcePushToCloud()" class="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold py-2 px-3 rounded-xl transition-colors">
+                            <i class="fa-solid fa-cloud-arrow-up"></i> บังคับซิงก์ข้อมูลขึ้น Cloud
+                        </button>
+                        <button type="button" id="btn-cloud-signout" onclick="promptCloudSignOut()" class="inline-flex items-center gap-1.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold py-2 px-3 rounded-xl transition-colors">
+                            <i class="fa-solid fa-right-from-bracket"></i> ออกจากระบบ Cloud
+                        </button>
+                    </div>
+                </div>
+
                 <div>
                     <label class="block text-xs font-medium text-slate-600 mb-1">ชื่ออู่ / ร้านซ่อมรถยนต์</label>
                     <input type="text" id="set-shop-name" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-blue-500">
@@ -885,6 +957,37 @@
     <!-- ================= JAVASCRIPT ================= -->
     <script>
         // ====================================================================
+        // 0. FIREBASE INITIALIZATION
+        // ====================================================================
+        const firebaseConfig = {
+            apiKey: "AIzaSyDmW1j6MIIuE3Gmegbhjx6p48uCgdp6DKA",
+            authDomain: "garageapp-9856b.firebaseapp.com",
+            projectId: "garageapp-9856b",
+            storageBucket: "garageapp-9856b.firebasestorage.app",
+            messagingSenderId: "775028014958",
+            appId: "1:775028014958:web:93dd23072c205942130b7f",
+            measurementId: "G-F2GY7CJJX4"
+        };
+
+        let fbAuth = null;
+        let fbDb = null;
+        let currentCloudUser = null;
+        let unsubscribeCloudSnapshot = null;
+        let isApplyingRemoteUpdate = false;
+        let isOfflineMode = false;
+        let cloudSyncState = 'CONNECTING'; // CONNECTING | SYNCED | SYNCING | OFFLINE | ERROR
+
+        try {
+            if (window.firebase && firebaseConfig.apiKey && !firebaseConfig.apiKey.includes('YOUR_')) {
+                if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+                fbAuth = firebase.auth();
+                fbDb = firebase.firestore();
+            }
+        } catch (err) {
+            console.error('Firebase init error:', err);
+        }
+
+        // ====================================================================
         // 1. CONSTANTS & HELPERS
         // ====================================================================
         const STORAGE_KEY = 'garage_app_kru_ae_prod_v1';
@@ -1027,7 +1130,7 @@
                 status: STATUSES.includes(j.status) ? j.status : STATUSES[0],
                 paymentMethod: str(j.paymentMethod) || 'เงินสด',
                 stockDeducted: !!j.stockDeducted,
-                deductions: Array.isArray(j.deductions) ? j.deductions.map(x => ({ partId: str(x.partId), qty: num(x.qty) })) : undefined,
+                deductions: Array.isArray(j.deductions) ? j.deductions.map(x => ({ partId: str(x.partId), qty: num(x.qty) })) : [],
                 paidAt: j.paidAt ? iso(j.paidAt) : null,
                 discount: num(j.discount),
                 items: (Array.isArray(j.items) ? j.items : []).map(i => ({
@@ -1065,7 +1168,243 @@
             } catch (e) {
                 showToast('บันทึกข้อมูลลงเครื่องไม่สำเร็จ (พื้นที่เต็ม?) กรุณาสำรองข้อมูลทันที', 'error');
             }
+            if (!isApplyingRemoteUpdate && currentCloudUser && fbDb) {
+                pushDataToCloud();
+            }
             refreshAllUI();
+        }
+
+        // ====================================================================
+        // 2.5 CLOUD SYNC LOGIC (FIRESTORE)
+        // ====================================================================
+        function updateCloudStatusUI(state, detail = '') {
+            cloudSyncState = state;
+            const sideStatus = document.getElementById('sidebar-cloud-status');
+            const sideEmail = document.getElementById('sidebar-cloud-email');
+            const mobBadge = document.getElementById('mobile-cloud-badge');
+            const setBadge = document.getElementById('set-cloud-badge');
+            const setAccount = document.getElementById('set-cloud-account');
+            const btnSignOut = document.getElementById('btn-cloud-signout');
+
+            const emailText = currentCloudUser ? currentCloudUser.email : 'โหมดออฟไลน์เฉพาะเครื่อง';
+            if (sideEmail) sideEmail.textContent = emailText;
+            if (setAccount) setAccount.textContent = currentCloudUser ? `บัญชีที่เชื่อมต่อ: ${currentCloudUser.email}` : 'ยังไม่ได้เข้าสู่ระบบ Cloud (ใช้งานออฟไลน์)';
+            if (btnSignOut) btnSignOut.classList.toggle('hidden', !currentCloudUser);
+
+            const map = {
+                SYNCED: {
+                    side: '<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span>ซิงก์ Firebase Cloud แล้ว</span>',
+                    sideCls: 'flex items-center gap-2 text-emerald-400 font-medium',
+                    mob: '🟢 ซิงก์ Cloud แล้ว',
+                    mobCls: 'text-[10px] text-emerald-400 truncate',
+                    badge: 'ซิงก์ Cloud แล้ว',
+                    badgeCls: 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800'
+                },
+                SYNCING: {
+                    side: '<span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span><span>กำลังซิงก์ข้อมูล...</span>',
+                    sideCls: 'flex items-center gap-2 text-amber-400 font-medium',
+                    mob: '🟡 กำลังซิงก์...',
+                    mobCls: 'text-[10px] text-amber-400 truncate',
+                    badge: 'กำลังซิงก์...',
+                    badgeCls: 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800'
+                },
+                OFFLINE: {
+                    side: '<span class="w-2 h-2 rounded-full bg-slate-400"></span><span>โหมดออฟไลน์ (เฉพาะเครื่อง)</span>',
+                    sideCls: 'flex items-center gap-2 text-slate-400 font-medium',
+                    mob: '⚪ ออฟไลน์เฉพาะเครื่อง',
+                    mobCls: 'text-[10px] text-slate-400 truncate',
+                    badge: 'ออฟไลน์',
+                    badgeCls: 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700'
+                },
+                ERROR: {
+                    side: '<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>ซิงก์ขัดข้อง (เก็บในเครื่องแล้ว)</span>',
+                    sideCls: 'flex items-center gap-2 text-rose-400 font-medium',
+                    mob: '🔴 ซิงก์ขัดข้อง',
+                    mobCls: 'text-[10px] text-rose-400 truncate',
+                    badge: 'ซิงก์ขัดข้อง',
+                    badgeCls: 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800'
+                },
+                CONNECTING: {
+                    side: '<span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span><span>กำลังเชื่อมต่อ Cloud...</span>',
+                    sideCls: 'flex items-center gap-2 text-amber-400 font-medium',
+                    mob: '🟡 กำลังเชื่อมต่อ Cloud...',
+                    mobCls: 'text-[10px] text-amber-400 truncate',
+                    badge: 'กำลังเชื่อมต่อ...',
+                    badgeCls: 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800'
+                }
+            };
+            const cfg = map[state] || map.CONNECTING;
+            if (sideStatus) { sideStatus.className = cfg.sideCls; sideStatus.innerHTML = cfg.side; }
+            if (mobBadge) { mobBadge.className = cfg.mobCls; mobBadge.textContent = cfg.mob; }
+            if (setBadge) { setBadge.className = cfg.badgeCls; setBadge.textContent = detail || cfg.badge; }
+        }
+
+        function getCloudDocRef() {
+            if (!fbDb || !currentCloudUser) return null;
+            return fbDb.collection('garages').doc(currentCloudUser.uid).collection('appData').doc('main');
+        }
+
+        function sanitizeForFirestore(dataObj) {
+            return JSON.parse(JSON.stringify(dataObj));
+        }
+
+        async function pushDataToCloud(showSuccessToast = false) {
+            const docRef = getCloudDocRef();
+            if (!docRef) return;
+            updateCloudStatusUI('SYNCING');
+            try {
+                const payload = sanitizeForFirestore(appData);
+                payload.updatedAt = firebase.firestore.FieldValue.serverTimestamp();
+                payload.updatedBy = currentCloudUser.email || '';
+                await docRef.set(payload, { merge: true });
+                updateCloudStatusUI('SYNCED');
+                if (showSuccessToast) showToast('อัปโหลดข้อมูลขึ้น Firebase Cloud เรียบร้อยแล้ว');
+            } catch (err) {
+                console.error('Firestore push error:', err);
+                updateCloudStatusUI('ERROR');
+                if (showSuccessToast) showToast('อัปโหลดขึ้น Cloud ไม่สำเร็จ: ' + (err.message || err.code), 'error');
+            }
+        }
+
+        function forcePushToCloud() {
+            if (!currentCloudUser) {
+                showToast('ยังไม่ได้เข้าสู่ระบบ Cloud', 'error');
+                return;
+            }
+            pushDataToCloud(true);
+        }
+
+        async function startCloudSync(user) {
+            currentCloudUser = user;
+            isOfflineMode = false;
+            updateCloudStatusUI('SYNCING');
+
+            if (unsubscribeCloudSnapshot) {
+                unsubscribeCloudSnapshot();
+                unsubscribeCloudSnapshot = null;
+            }
+
+            const docRef = getCloudDocRef();
+            if (!docRef) return;
+
+            try {
+                const snap = await docRef.get();
+                if (!snap.exists) {
+                    // เครื่องแรกที่ล็อกอินและยังไม่มีข้อมูลบน Cloud -> ดันข้อมูลเดิมในเครื่องขึ้น Cloud ทันที
+                    await pushDataToCloud(false);
+                    showToast('เชื่อมต่อและอัปโหลดข้อมูลเดิมขึ้น Firebase Cloud เรียบร้อย');
+                } else {
+                    // บน Cloud มีข้อมูลอยู่แล้ว -> เก็บสำรองฉุกเฉินในเครื่องก่อนแล้วดึงข้อมูลล่าสุดจาก Cloud
+                    try { localStorage.setItem(STORAGE_KEY + '_pre_sync_backup', JSON.stringify(appData)); } catch (e) {}
+                    isApplyingRemoteUpdate = true;
+                    appData = normalizeData(snap.data());
+                    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(appData)); } catch (e) {}
+                    isApplyingRemoteUpdate = false;
+                    updateCloudStatusUI('SYNCED');
+                    refreshAllUI();
+                }
+
+                // เปิดรับการอัปเดตแบบเรียลไทม์จากอุปกรณ์อื่น
+                unsubscribeCloudSnapshot = docRef.onSnapshot((docSnap) => {
+                    if (!docSnap.exists) return;
+                    if (docSnap.metadata.hasPendingWrites) return;
+                    const incoming = normalizeData(docSnap.data());
+                    if (JSON.stringify(incoming) !== JSON.stringify(appData)) {
+                        isApplyingRemoteUpdate = true;
+                        appData = incoming;
+                        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(appData)); } catch (e) {}
+                        isApplyingRemoteUpdate = false;
+                        updateCloudStatusUI('SYNCED');
+                        refreshAllUI();
+                    } else {
+                        updateCloudStatusUI('SYNCED');
+                    }
+                }, (err) => {
+                    console.error('Snapshot listener error:', err);
+                    updateCloudStatusUI('ERROR');
+                });
+            } catch (err) {
+                console.error('Initial cloud sync error:', err);
+                updateCloudStatusUI('ERROR');
+                showToast('ดึงข้อมูลจาก Cloud ไม่สำเร็จ (ตรวจสอบ Rules ใน Firestore): ' + (err.message || err.code), 'error');
+            }
+        }
+
+        function toggleCloudPassword() {
+            const inp = document.getElementById('cloud-login-password');
+            const icon = document.getElementById('cloud-eye-icon');
+            const isPass = inp.type === 'password';
+            inp.type = isPass ? 'text' : 'password';
+            icon.className = isPass ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye';
+        }
+
+        function translateFirebaseAuthError(code) {
+            const errors = {
+                'auth/invalid-email': 'รูปแบบอีเมลไม่ถูกต้อง',
+                'auth/user-disabled': 'บัญชีผู้ใช้นี้ถูกระงับการใช้งาน',
+                'auth/user-not-found': 'ไม่พบบัญชีอีเมลนี้ในระบบ (กรุณาเพิ่มใน Firebase Authentication)',
+                'auth/wrong-password': 'รหัสผ่านไม่ถูกต้อง',
+                'auth/invalid-credential': 'อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง',
+                'auth/too-many-requests': 'ลองเข้าสู่ระบบผิดหลายครั้ง กรุณารอสักครู่แล้วลองใหม่',
+                'auth/network-request-failed': 'เชื่อมต่ออินเทอร์เน็ตไม่ได้ กรุณาตรวจสอบสัญญาณเน็ต',
+                'auth/unauthorized-domain': 'โดเมนนี้ยังไม่ได้รับอนุญาตใน Firebase (Authorized domains)'
+            };
+            return errors[code] || `เข้าสู่ระบบไม่สำเร็จ (${code})`;
+        }
+
+        async function handleCloudLogin(e) {
+            e.preventDefault();
+            if (!fbAuth) {
+                showToast('ระบบ Firebase ยังไม่พร้อมใช้งาน', 'error');
+                return;
+            }
+            const email = document.getElementById('cloud-login-email').value.trim();
+            const password = document.getElementById('cloud-login-password').value;
+            const errBox = document.getElementById('cloud-auth-error');
+            const errText = document.getElementById('cloud-auth-error-text');
+            const submitBtn = document.getElementById('cloud-login-submit');
+
+            errBox.classList.add('hidden');
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i><span>กำลังเข้าสู่ระบบ...</span>';
+
+            try {
+                await fbAuth.signInWithEmailAndPassword(email, password);
+            } catch (err) {
+                errText.textContent = translateFirebaseAuthError(err.code);
+                errBox.classList.remove('hidden');
+            } finally {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = '<i class="fa-solid fa-right-to-bracket"></i><span>เข้าสู่ระบบ Cloud</span>';
+            }
+        }
+
+        function continueOfflineMode() {
+            isOfflineMode = true;
+            currentCloudUser = null;
+            updateCloudStatusUI('OFFLINE');
+            document.getElementById('cloud-auth-screen').classList.add('hidden');
+            initPinLockScreen();
+            showToast('เข้าสู่โหมดออฟไลน์เฉพาะเครื่องนี้');
+        }
+
+        function promptCloudSignOut() {
+            openConfirmModal(
+                'ออกจากระบบ Firebase Cloud',
+                'ต้องการออกจากระบบบัญชี Cloud บนเครื่องนี้ใช่หรือไม่?\n(ข้อมูลที่ซิงก์แล้วจะยังคงปลอดภัยอยู่บน Cloud)',
+                async () => {
+                    closeModal('settings-modal');
+                    if (unsubscribeCloudSnapshot) {
+                        unsubscribeCloudSnapshot();
+                        unsubscribeCloudSnapshot = null;
+                    }
+                    isAppUnlocked = false;
+                    isOfflineMode = false;
+                    if (fbAuth) await fbAuth.signOut();
+                    showToast('ออกจากระบบ Cloud เรียบร้อยแล้ว');
+                },
+                'ออกจากระบบ'
+            );
         }
 
         // ====================================================================
@@ -1208,6 +1547,7 @@
         }
 
         document.addEventListener('keydown', (e) => {
+            if (!document.getElementById('cloud-auth-screen').classList.contains('hidden')) return;
             if (isAppUnlocked) return;
             if (e.key >= '0' && e.key <= '9') { e.preventDefault(); handlePinKey(e.key); }
             else if (e.key === 'Backspace') { e.preventDefault(); backspacePinInput(); }
@@ -1266,6 +1606,7 @@
         function refreshAllUI() {
             document.getElementById('sidebar-shop-name').textContent = appData.shopInfo.name;
             document.getElementById('lock-shop-name').textContent = appData.shopInfo.name;
+            document.getElementById('auth-shop-name').textContent = appData.shopInfo.name;
             document.title = `ระบบจัดการอู่ซ่อมรถยนต์ - ${appData.shopInfo.name}`;
 
             const active = getActiveJobsCount();
@@ -1306,13 +1647,13 @@
                         <div class="text-sm text-blue-900"><i class="fa-solid fa-circle-info"></i> <b>ตอนนี้เป็นข้อมูลตัวอย่าง</b> — เมื่อพร้อมใช้งานจริงให้ล้างข้อมูลตัวอย่างก่อน (ตั้งค่าพร้อมเพย์และ PIN ด้วย)</div>
                         <button type="button" onclick="promptClearAllData()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold whitespace-nowrap">ล้างข้อมูลตัวอย่าง</button>
                     </div>`);
-            } else if (appData.jobs.length || appData.transactions.length) {
+            } else if (!currentCloudUser && (appData.jobs.length || appData.transactions.length)) {
                 const last = appData.meta.lastBackup;
                 const days = last ? Math.floor((Date.now() - new Date(last).getTime()) / 86400000) : null;
                 if (days === null || days >= BACKUP_REMIND_DAYS) {
                     notes.push(`
                         <div class="bg-amber-50 border border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                            <div class="text-sm text-amber-900"><i class="fa-solid fa-triangle-exclamation"></i> <b>${days === null ? 'ยังไม่เคยสำรองข้อมูล' : `ไม่ได้สำรองข้อมูลมา ${days} วัน`}</b> — ข้อมูลเก็บอยู่ในเครื่องนี้เครื่องเดียว หากเครื่องหายหรือล้างข้อมูลเบราว์เซอร์ ข้อมูลจะหมด</div>
+                            <div class="text-sm text-amber-900"><i class="fa-solid fa-triangle-exclamation"></i> <b>${days === null ? 'ยังไม่เคยสำรองข้อมูล' : `ไม่ได้สำรองข้อมูลมา ${days} วัน`}</b> — ข้อมูลเก็บอยู่ในเครื่องนี้เครื่องเดียว (ยังไม่ได้ล็อกอิน Cloud) แนะนำให้สำรองข้อมูลไว้</div>
                             <button type="button" onclick="exportBackupJSON()" class="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl text-xs font-bold whitespace-nowrap">สำรองข้อมูลตอนนี้</button>
                         </div>`);
                 }
@@ -1778,7 +2119,7 @@
             settleJob(job);
 
             closeModal('job-modal');
-            appData.meta.demo = appData.meta.demo && false;
+            appData.meta.demo = false;
             saveData();
 
             if (afterAction === 'QUOTATION') {
@@ -2360,9 +2701,10 @@
         // ====================================================================
         function updateBackupStatusText() {
             const last = appData.meta.lastBackup;
-            document.getElementById('set-backup-status').textContent = last
-                ? `สำรองข้อมูลล่าสุด: ${new Date(last).toLocaleString('th-TH')}`
-                : 'ยังไม่เคยสำรองข้อมูล — ข้อมูลเก็บอยู่ในเครื่องนี้เท่านั้น แนะนำให้สำรองทุกสัปดาห์และส่งไฟล์เก็บไว้ที่ LINE / Google Drive';
+            const cloudNote = currentCloudUser ? ' (ซิงก์ Firebase Cloud อัตโนมัติอยู่แล้ว สามารถสำรองไฟล์ JSON เพิ่มเติมได้)' : ' — แนะนำให้สำรองไฟล์ทุกสัปดาห์';
+            document.getElementById('set-backup-status').textContent = (last
+                ? `สำรองไฟล์ล่าสุด: ${new Date(last).toLocaleString('th-TH')}`
+                : 'ยังไม่เคยดาวน์โหลดไฟล์สำรอง') + cloudNote;
         }
 
         function openShopSettingsModal() {
@@ -2372,6 +2714,7 @@
             document.getElementById('set-promptpay-id').value = appData.shopInfo.promptPayId || '';
             document.getElementById('set-promptpay-name').value = appData.shopInfo.promptPayName || appData.shopInfo.name || '';
             document.getElementById('set-shop-pin').value = '';
+            updateCloudStatusUI(cloudSyncState);
             updateBackupStatusText();
             document.getElementById('settings-modal').classList.remove('hidden');
         }
@@ -2412,7 +2755,7 @@
             setTimeout(() => URL.revokeObjectURL(url), 1000);
             refreshAllUI();
             updateBackupStatusText();
-            showToast('ดาวน์โหลดไฟล์สำรองข้อมูลแล้ว — เก็บไฟล์ไว้นอกเครื่องด้วยนะครับ');
+            showToast('ดาวน์โหลดไฟล์สำรองข้อมูลแล้ว');
         }
 
         function importBackupJSON(event) {
@@ -2429,7 +2772,7 @@
                 }
                 const clean = normalizeData(imported);
                 openConfirmModal('ยืนยันการกู้คืนข้อมูล',
-                    `ไฟล์นี้มี ${clean.jobs.length} ใบงาน, ${clean.inventory.length} อะไหล่, ${clean.transactions.length} รายการบัญชี\n\nข้อมูลปัจจุบันในเครื่องจะถูกแทนที่ทั้งหมด (แนะนำให้กดสำรองข้อมูลปัจจุบันก่อน)`,
+                    `ไฟล์นี้มี ${clean.jobs.length} ใบงาน, ${clean.inventory.length} อะไหล่, ${clean.transactions.length} รายการบัญชี\n\nข้อมูลปัจจุบันทั้งหมดจะถูกแทนที่และซิงก์ขึ้น Cloud ทันที`,
                     () => {
                         clean.shopInfo.pinHash = appData.shopInfo.pinHash;
                         clean.meta = { lastBackup: appData.meta.lastBackup, demo: false };
@@ -2470,11 +2813,38 @@
         }
 
         // ====================================================================
-        // 14. INIT
+        // 14. INIT & AUTH OBSERVER
         // ====================================================================
         window.addEventListener('DOMContentLoaded', () => {
-            initPinLockScreen();
+            document.getElementById('auth-shop-name').textContent = appData.shopInfo.name;
             try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+
+            if (!fbAuth) {
+                // กรณีโหลด Firebase SDK ไม่ได้ ให้แสดงฟอร์มพร้อมปุ่มออฟไลน์
+                document.getElementById('cloud-auth-loading').classList.add('hidden');
+                document.getElementById('cloud-auth-form').classList.remove('hidden');
+                updateCloudStatusUI('ERROR');
+                return;
+            }
+
+            fbAuth.onAuthStateChanged(async (user) => {
+                document.getElementById('cloud-auth-loading').classList.add('hidden');
+                if (user) {
+                    document.getElementById('cloud-auth-screen').classList.add('hidden');
+                    if (!isAppUnlocked) initPinLockScreen();
+                    await startCloudSync(user);
+                } else {
+                    if (!isOfflineMode) {
+                        currentCloudUser = null;
+                        isAppUnlocked = false;
+                        document.getElementById('app-shell').classList.add('hidden');
+                        document.getElementById('pin-lock-screen').classList.add('hidden');
+                        document.getElementById('cloud-auth-form').classList.remove('hidden');
+                        document.getElementById('cloud-auth-screen').classList.remove('hidden');
+                        updateCloudStatusUI('OFFLINE');
+                    }
+                }
+            });
         });
     </script>
 </body>
