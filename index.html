@@ -35,7 +35,6 @@
         .animate-pin-shake { animation: pinShake 0.35s ease-in-out; }
 
         @media print {
-            /* ซ่อนทุกอย่างยกเว้นเอกสาร (ใช้ display:none เพื่อไม่ให้เกิดหน้าเปล่าท้ายเอกสาร) */
             body > *:not(#print-modal) { display: none !important; }
             body { background: #ffffff !important; margin: 0 !important; padding: 0 !important; }
             #print-modal {
@@ -51,7 +50,6 @@
             .no-print { display: none !important; }
         }
     </style>
-    <!-- ขนาดกระดาษตอนพิมพ์ (สลับตาม A4 / 80mm / 58mm) -->
     <style id="page-style">@page { size: A4; margin: 0; }</style>
 </head>
 <body class="antialiased selection:bg-blue-600 selection:text-white">
@@ -215,7 +213,7 @@
                         <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span><span>กำลังเชื่อมต่อ Cloud...</span>
                     </div>
                     <p id="sidebar-cloud-email" class="text-[11px] text-slate-400 truncate">-</p>
-                    <p class="text-[11px] text-slate-500">ล็อกอัตโนมัติเมื่อไม่ใช้งาน 10 นาที</p>
+                    <p class="text-[11px] text-slate-500">เก็บแยกหมวดย่อย • ล็อกอัตโนมัติ 10 นาที</p>
                 </div>
             </aside>
 
@@ -745,16 +743,15 @@
                 <button type="button" onclick="closeModal('settings-modal')" class="text-slate-400 hover:text-white w-8 h-8 rounded-lg bg-slate-800 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button>
             </div>
             <div class="p-5 space-y-4 max-h-[78vh] overflow-y-auto">
-                <!-- บัญชี Firebase Cloud -->
                 <div class="p-3.5 bg-emerald-50/80 border border-emerald-200 rounded-2xl space-y-2.5">
                     <div class="flex items-center justify-between gap-2">
-                        <h4 class="font-bold text-xs sm:text-sm text-emerald-900 flex items-center gap-1.5"><i class="fa-solid fa-cloud text-emerald-600"></i> การเชื่อมต่อ Firebase Cloud</h4>
+                        <h4 class="font-bold text-xs sm:text-sm text-emerald-900 flex items-center gap-1.5"><i class="fa-solid fa-cloud text-emerald-600"></i> การเชื่อมต่อ Firebase Cloud (แยกหมวดรายรายการ)</h4>
                         <span id="set-cloud-badge" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">ออนไลน์</span>
                     </div>
                     <p id="set-cloud-account" class="text-xs text-slate-700">บัญชี: -</p>
                     <div class="flex flex-wrap gap-2 pt-1">
                         <button type="button" onclick="forcePushToCloud()" class="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold py-2 px-3 rounded-xl transition-colors">
-                            <i class="fa-solid fa-cloud-arrow-up"></i> บังคับซิงก์ข้อมูลขึ้น Cloud
+                            <i class="fa-solid fa-cloud-arrow-up"></i> บังคับซิงก์ข้อมูลทั้งหมดขึ้น Cloud
                         </button>
                         <button type="button" id="btn-cloud-signout" onclick="promptCloudSignOut()" class="inline-flex items-center gap-1.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold py-2 px-3 rounded-xl transition-colors">
                             <i class="fa-solid fa-right-from-bracket"></i> ออกจากระบบ Cloud
@@ -972,10 +969,10 @@
         let fbAuth = null;
         let fbDb = null;
         let currentCloudUser = null;
-        let unsubscribeCloudSnapshot = null;
+        let unsubListeners = [];
         let isApplyingRemoteUpdate = false;
         let isOfflineMode = false;
-        let cloudSyncState = 'CONNECTING'; // CONNECTING | SYNCED | SYNCING | OFFLINE | ERROR
+        let cloudSyncState = 'CONNECTING';
 
         try {
             if (window.firebase && firebaseConfig.apiKey && !firebaseConfig.apiKey.includes('YOUR_')) {
@@ -1162,20 +1159,21 @@
             return normalizeData(JSON.parse(JSON.stringify(defaultData)));
         }
 
-        function saveData() {
+        function saveLocalOnly() {
             try {
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
             } catch (e) {
                 showToast('บันทึกข้อมูลลงเครื่องไม่สำเร็จ (พื้นที่เต็ม?) กรุณาสำรองข้อมูลทันที', 'error');
             }
-            if (!isApplyingRemoteUpdate && currentCloudUser && fbDb) {
-                pushDataToCloud();
-            }
             refreshAllUI();
         }
 
+        function saveData() {
+            saveLocalOnly();
+        }
+
         // ====================================================================
-        // 2.5 CLOUD SYNC LOGIC (FIRESTORE)
+        // 2.5 CLOUD SYNC LOGIC (SUBCOLLECTIONS PER ITEM)
         // ====================================================================
         function updateCloudStatusUI(state, detail = '') {
             cloudSyncState = state;
@@ -1239,28 +1237,109 @@
             if (setBadge) { setBadge.className = cfg.badgeCls; setBadge.textContent = detail || cfg.badge; }
         }
 
-        function getCloudDocRef() {
+        function getUserRootRef() {
             if (!fbDb || !currentCloudUser) return null;
-            return fbDb.collection('garages').doc(currentCloudUser.uid).collection('appData').doc('main');
+            return fbDb.collection('garages').doc(currentCloudUser.uid);
         }
 
         function sanitizeForFirestore(dataObj) {
             return JSON.parse(JSON.stringify(dataObj));
         }
 
-        async function pushDataToCloud(showSuccessToast = false) {
-            const docRef = getCloudDocRef();
-            if (!docRef) return;
+        async function syncDocToCloud(colName, docId, dataObj) {
+            const rootRef = getUserRootRef();
+            if (!rootRef || isApplyingRemoteUpdate || !docId) return;
             updateCloudStatusUI('SYNCING');
             try {
-                const payload = sanitizeForFirestore(appData);
+                const payload = sanitizeForFirestore(dataObj);
                 payload.updatedAt = firebase.firestore.FieldValue.serverTimestamp();
-                payload.updatedBy = currentCloudUser.email || '';
-                await docRef.set(payload, { merge: true });
+                await rootRef.collection(colName).doc(String(docId)).set(payload, { merge: true });
                 updateCloudStatusUI('SYNCED');
-                if (showSuccessToast) showToast('อัปโหลดข้อมูลขึ้น Firebase Cloud เรียบร้อยแล้ว');
             } catch (err) {
-                console.error('Firestore push error:', err);
+                console.error(`Sync ${colName}/${docId} error:`, err);
+                updateCloudStatusUI('ERROR');
+            }
+        }
+
+        async function deleteDocFromCloud(colName, docId) {
+            const rootRef = getUserRootRef();
+            if (!rootRef || isApplyingRemoteUpdate || !docId) return;
+            updateCloudStatusUI('SYNCING');
+            try {
+                await rootRef.collection(colName).doc(String(docId)).delete();
+                updateCloudStatusUI('SYNCED');
+            } catch (err) {
+                console.error(`Delete ${colName}/${docId} error:`, err);
+                updateCloudStatusUI('ERROR');
+            }
+        }
+
+        async function syncSettingsToCloud() {
+            const rootRef = getUserRootRef();
+            if (!rootRef || isApplyingRemoteUpdate) return;
+            updateCloudStatusUI('SYNCING');
+            try {
+                await rootRef.collection('settings').doc('general').set({
+                    shopInfo: sanitizeForFirestore(appData.shopInfo),
+                    counters: sanitizeForFirestore(appData.counters),
+                    meta: sanitizeForFirestore(appData.meta),
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                }, { merge: true });
+                updateCloudStatusUI('SYNCED');
+            } catch (err) {
+                console.error('Sync settings error:', err);
+                updateCloudStatusUI('ERROR');
+            }
+        }
+
+        async function pushAllCollectionsToCloud(showSuccessToast = false) {
+            const rootRef = getUserRootRef();
+            if (!rootRef) return;
+            updateCloudStatusUI('SYNCING');
+            try {
+                const cols = ['jobs', 'inventory', 'transactions'];
+                const delRefs = [];
+                for (const colName of cols) {
+                    const existingSnap = await rootRef.collection(colName).get();
+                    const keepIds = new Set(appData[colName].map(item => String(item.id)));
+                    existingSnap.forEach(doc => {
+                        if (!keepIds.has(doc.id)) delRefs.push(doc.ref);
+                    });
+                }
+                for (let i = 0; i < delRefs.length; i += 400) {
+                    const delBatch = fbDb.batch();
+                    delRefs.slice(i, i + 400).forEach(ref => delBatch.delete(ref));
+                    await delBatch.commit();
+                }
+
+                const ops = [];
+                ops.push({
+                    ref: rootRef.collection('settings').doc('general'),
+                    data: {
+                        shopInfo: sanitizeForFirestore(appData.shopInfo),
+                        counters: sanitizeForFirestore(appData.counters),
+                        meta: sanitizeForFirestore(appData.meta),
+                        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                    }
+                });
+                cols.forEach(colName => {
+                    appData[colName].forEach(item => {
+                        const payload = sanitizeForFirestore(item);
+                        payload.updatedAt = firebase.firestore.FieldValue.serverTimestamp();
+                        ops.push({ ref: rootRef.collection(colName).doc(String(item.id)), data: payload });
+                    });
+                });
+
+                for (let i = 0; i < ops.length; i += 400) {
+                    const batch = fbDb.batch();
+                    ops.slice(i, i + 400).forEach(op => batch.set(op.ref, op.data));
+                    await batch.commit();
+                }
+
+                updateCloudStatusUI('SYNCED');
+                if (showSuccessToast) showToast('ซิงก์ข้อมูลทั้งหมดขึ้นโครงสร้างใหม่เรียบร้อยแล้ว');
+            } catch (err) {
+                console.error('Batch push error:', err);
                 updateCloudStatusUI('ERROR');
                 if (showSuccessToast) showToast('อัปโหลดขึ้น Cloud ไม่สำเร็จ: ' + (err.message || err.code), 'error');
             }
@@ -1271,58 +1350,75 @@
                 showToast('ยังไม่ได้เข้าสู่ระบบ Cloud', 'error');
                 return;
             }
-            pushDataToCloud(true);
+            pushAllCollectionsToCloud(true);
+        }
+
+        function clearCloudListeners() {
+            unsubListeners.forEach(fn => { try { fn(); } catch (e) {} });
+            unsubListeners = [];
         }
 
         async function startCloudSync(user) {
             currentCloudUser = user;
             isOfflineMode = false;
             updateCloudStatusUI('SYNCING');
+            clearCloudListeners();
 
-            if (unsubscribeCloudSnapshot) {
-                unsubscribeCloudSnapshot();
-                unsubscribeCloudSnapshot = null;
-            }
-
-            const docRef = getCloudDocRef();
-            if (!docRef) return;
+            const rootRef = getUserRootRef();
+            if (!rootRef) return;
 
             try {
-                const snap = await docRef.get();
-                if (!snap.exists) {
-                    // เครื่องแรกที่ล็อกอินและยังไม่มีข้อมูลบน Cloud -> ดันข้อมูลเดิมในเครื่องขึ้น Cloud ทันที
-                    await pushDataToCloud(false);
-                    showToast('เชื่อมต่อและอัปโหลดข้อมูลเดิมขึ้น Firebase Cloud เรียบร้อย');
-                } else {
-                    // บน Cloud มีข้อมูลอยู่แล้ว -> เก็บสำรองฉุกเฉินในเครื่องก่อนแล้วดึงข้อมูลล่าสุดจาก Cloud
-                    try { localStorage.setItem(STORAGE_KEY + '_pre_sync_backup', JSON.stringify(appData)); } catch (e) {}
-                    isApplyingRemoteUpdate = true;
-                    appData = normalizeData(snap.data());
-                    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(appData)); } catch (e) {}
-                    isApplyingRemoteUpdate = false;
-                    updateCloudStatusUI('SYNCED');
-                    refreshAllUI();
+                const settingsDoc = await rootRef.collection('settings').doc('general').get();
+                if (!settingsDoc.exists) {
+                    const legacyDoc = await rootRef.collection('appData').doc('main').get();
+                    if (legacyDoc.exists) {
+                        try { localStorage.setItem(STORAGE_KEY + '_pre_migrate_backup', JSON.stringify(appData)); } catch (e) {}
+                        isApplyingRemoteUpdate = true;
+                        appData = normalizeData(legacyDoc.data());
+                        saveLocalOnly();
+                        isApplyingRemoteUpdate = false;
+                    }
+                    await pushAllCollectionsToCloud(false);
+                    showToast('อัปเกรดและกระจายข้อมูลขึ้น Cloud แบบแยกหมวดเรียบร้อย');
                 }
 
-                // เปิดรับการอัปเดตแบบเรียลไทม์จากอุปกรณ์อื่น
-                unsubscribeCloudSnapshot = docRef.onSnapshot((docSnap) => {
-                    if (!docSnap.exists) return;
-                    if (docSnap.metadata.hasPendingWrites) return;
-                    const incoming = normalizeData(docSnap.data());
-                    if (JSON.stringify(incoming) !== JSON.stringify(appData)) {
-                        isApplyingRemoteUpdate = true;
-                        appData = incoming;
-                        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(appData)); } catch (e) {}
-                        isApplyingRemoteUpdate = false;
-                        updateCloudStatusUI('SYNCED');
-                        refreshAllUI();
-                    } else {
-                        updateCloudStatusUI('SYNCED');
-                    }
-                }, (err) => {
-                    console.error('Snapshot listener error:', err);
+                const unsubSettings = rootRef.collection('settings').doc('general').onSnapshot(snap => {
+                    if (!snap.exists || snap.metadata.hasPendingWrites) return;
+                    const remote = snap.data();
+                    isApplyingRemoteUpdate = true;
+                    appData = normalizeData({
+                        ...appData,
+                        shopInfo: remote.shopInfo || appData.shopInfo,
+                        counters: remote.counters || appData.counters,
+                        meta: remote.meta || appData.meta
+                    });
+                    saveLocalOnly();
+                    isApplyingRemoteUpdate = false;
+                    updateCloudStatusUI('SYNCED');
+                }, err => {
+                    console.error('Settings listener error:', err);
                     updateCloudStatusUI('ERROR');
                 });
+
+                const attachColListener = (colName) => rootRef.collection(colName).onSnapshot(snap => {
+                    if (snap.metadata.hasPendingWrites) return;
+                    const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                    isApplyingRemoteUpdate = true;
+                    appData = normalizeData({ ...appData, [colName]: list });
+                    saveLocalOnly();
+                    isApplyingRemoteUpdate = false;
+                    updateCloudStatusUI('SYNCED');
+                }, err => {
+                    console.error(`Listener ${colName} error:`, err);
+                    updateCloudStatusUI('ERROR');
+                });
+
+                unsubListeners = [
+                    unsubSettings,
+                    attachColListener('jobs'),
+                    attachColListener('inventory'),
+                    attachColListener('transactions')
+                ];
             } catch (err) {
                 console.error('Initial cloud sync error:', err);
                 updateCloudStatusUI('ERROR');
@@ -1394,10 +1490,7 @@
                 'ต้องการออกจากระบบบัญชี Cloud บนเครื่องนี้ใช่หรือไม่?\n(ข้อมูลที่ซิงก์แล้วจะยังคงปลอดภัยอยู่บน Cloud)',
                 async () => {
                     closeModal('settings-modal');
-                    if (unsubscribeCloudSnapshot) {
-                        unsubscribeCloudSnapshot();
-                        unsubscribeCloudSnapshot = null;
-                    }
+                    clearCloudListeners();
                     isAppUnlocked = false;
                     isOfflineMode = false;
                     if (fbAuth) await fbAuth.signOut();
@@ -1728,7 +1821,7 @@
         }
 
         // ====================================================================
-        // 7. JOB ORDERS (ไม่มี VAT)
+        // 7. JOB ORDERS
         // ====================================================================
         function calcJobSubtotal(job) {
             return (job.items || []).reduce((s, i) => s + (Number(i.qty) * Number(i.unitPrice)), 0);
@@ -2090,6 +2183,9 @@
                 }
             }
 
+            const prevDeductions = existing ? [...(existing.deductions || [])] : [];
+            const prevTx = existing ? appData.transactions.find(t => t.refJobId === existing.id) : null;
+
             let job;
             if (existing) {
                 job = existing;
@@ -2122,6 +2218,21 @@
             appData.meta.demo = false;
             saveData();
 
+            // ซิงก์เฉพาะรายการที่เปลี่ยนแปลงขึ้น Cloud
+            syncDocToCloud('jobs', job.id, job);
+            syncSettingsToCloud();
+            const affectedPartIds = new Set([
+                ...prevDeductions.map(d => d.partId),
+                ...(job.deductions || []).map(d => d.partId)
+            ]);
+            affectedPartIds.forEach(pid => {
+                const p = appData.inventory.find(x => x.id === pid);
+                if (p) syncDocToCloud('inventory', p.id, p);
+            });
+            const linkedTx = appData.transactions.find(t => t.refJobId === job.id);
+            if (linkedTx) syncDocToCloud('transactions', linkedTx.id, linkedTx);
+            else if (prevTx) deleteDocFromCloud('transactions', prevTx.id);
+
             if (afterAction === 'QUOTATION') {
                 showToast(`บันทึกและเปิดใบเสนอราคา ${job.jobNo}`);
                 openPrintPreview(job.id, 'QUOTATION');
@@ -2145,6 +2256,16 @@
                 settleJob(job);
                 appData.meta.demo = false;
                 saveData();
+
+                syncDocToCloud('jobs', job.id, job);
+                syncSettingsToCloud();
+                (job.deductions || []).forEach(d => {
+                    const p = appData.inventory.find(x => x.id === d.partId);
+                    if (p) syncDocToCloud('inventory', p.id, p);
+                });
+                const linkedTx = appData.transactions.find(t => t.refJobId === job.id);
+                if (linkedTx) syncDocToCloud('transactions', linkedTx.id, linkedTx);
+
                 showToast(`ปิดบิล ${job.jobNo} เรียบร้อย`);
                 openPrintPreview(job.id, 'RECEIPT');
             }, 'รับเงิน & ปิดบิล', 'success');
@@ -2155,10 +2276,20 @@
             if (!job) return;
             const extra = job.status === PAID ? '\n\nบิลนี้ชำระแล้ว: ระบบจะคืนสต๊อกอะไหล่ และลบรายการรายรับของบิลนี้ออกจากบัญชีด้วย' : '';
             openConfirmModal('ยืนยันการลบใบงานซ่อม', `ต้องการลบใบงาน ${job.jobNo} (${job.plate}) ใช่หรือไม่?${extra}`, () => {
+                const restoredPartIds = (job.deductions || []).map(d => d.partId);
+                const oldTx = appData.transactions.find(t => t.refJobId === job.id);
                 revertStockDeduction(job);
                 removeIncomeTx(job);
                 appData.jobs = appData.jobs.filter(j => j.id !== jobId);
                 saveData();
+
+                deleteDocFromCloud('jobs', jobId);
+                restoredPartIds.forEach(pid => {
+                    const p = appData.inventory.find(x => x.id === pid);
+                    if (p) syncDocToCloud('inventory', p.id, p);
+                });
+                if (oldTx) deleteDocFromCloud('transactions', oldTx.id);
+
                 showToast(`ลบใบงาน ${job.jobNo} เรียบร้อยแล้ว`);
             });
         }
@@ -2490,14 +2621,20 @@
                 qty: Number(document.getElementById('part-qty').value || 0),
                 minStock: Number(document.getElementById('part-min-stock').value || 0)
             };
+            let targetPart;
             if (editId) {
                 const idx = appData.inventory.findIndex(p => p.id === editId);
-                if (idx > -1) appData.inventory[idx] = { ...appData.inventory[idx], ...data };
+                if (idx > -1) {
+                    appData.inventory[idx] = { ...appData.inventory[idx], ...data };
+                    targetPart = appData.inventory[idx];
+                }
             } else {
-                appData.inventory.push({ id: uid('P'), ...data });
+                targetPart = { id: uid('P'), ...data };
+                appData.inventory.push(targetPart);
             }
             closeModal('part-modal');
             saveData();
+            if (targetPart) syncDocToCloud('inventory', targetPart.id, targetPart);
             showToast('บันทึกข้อมูลอะไหล่เรียบร้อยแล้ว');
         }
 
@@ -2523,14 +2660,18 @@
 
             part.qty = Number(part.qty) + addQty;
             if (unitCost > 0) part.cost = unitCost;
+            let newTx = null;
             if (recordExp && unitCost > 0) {
-                appData.transactions.push({
+                newTx = {
                     id: uid('T'), date: new Date().toISOString(), type: 'EXPENSE', category: 'ซื้ออะไหล่',
                     description: `รับอะไหล่เข้าคลัง: ${part.name} จำนวน ${addQty} ชิ้น`, amount: addQty * unitCost, refJobId: null
-                });
+                };
+                appData.transactions.push(newTx);
             }
             closeModal('stockin-modal');
             saveData();
+            syncDocToCloud('inventory', part.id, part);
+            if (newTx) syncDocToCloud('transactions', newTx.id, newTx);
             showToast(`เพิ่มสต๊อก ${part.name} จำนวน ${addQty} ชิ้น เรียบร้อย`);
         }
 
@@ -2540,6 +2681,7 @@
             openConfirmModal('ยืนยันการลบรายการอะไหล่', `ต้องการลบ "${part.name}" ออกจากคลังใช่หรือไม่?`, () => {
                 appData.inventory = appData.inventory.filter(p => p.id !== partId);
                 saveData();
+                deleteDocFromCloud('inventory', partId);
                 showToast('ลบรายการอะไหล่เรียบร้อยแล้ว');
             });
         }
@@ -2675,13 +2817,16 @@
             const description = document.getElementById('tx-description').value.trim();
             const amount = Number(document.getElementById('tx-amount').value || 0);
             if (!description || amount <= 0) { showToast('กรุณากรอกรายละเอียดและจำนวนเงินให้ถูกต้อง', 'error'); return; }
-            appData.transactions.push({
+            const newTx = {
                 id: uid('T'), date: new Date().toISOString(), type: document.getElementById('tx-type').value,
                 category: document.getElementById('tx-category').value, description, amount, refJobId: null
-            });
+            };
+            appData.transactions.push(newTx);
             appData.meta.demo = false;
             closeModal('transaction-modal');
             saveData();
+            syncDocToCloud('transactions', newTx.id, newTx);
+            syncSettingsToCloud();
             showToast('บันทึกรายการบัญชีเรียบร้อยแล้ว');
         }
 
@@ -2692,6 +2837,7 @@
             openConfirmModal('ยืนยันการลบรายการบัญชี', `ต้องการลบรายการ "${tx.description}" (฿${formatMoney(tx.amount)}) ใช่หรือไม่?${extra}`, () => {
                 appData.transactions = appData.transactions.filter(t => t.id !== txId);
                 saveData();
+                deleteDocFromCloud('transactions', txId);
                 showToast('ลบรายการบัญชีเรียบร้อยแล้ว');
             });
         }
@@ -2701,7 +2847,7 @@
         // ====================================================================
         function updateBackupStatusText() {
             const last = appData.meta.lastBackup;
-            const cloudNote = currentCloudUser ? ' (ซิงก์ Firebase Cloud อัตโนมัติอยู่แล้ว สามารถสำรองไฟล์ JSON เพิ่มเติมได้)' : ' — แนะนำให้สำรองไฟล์ทุกสัปดาห์';
+            const cloudNote = currentCloudUser ? ' (ซิงก์ Firebase Cloud แบบแยกหมวดอัตโนมัติอยู่แล้ว สามารถสำรองไฟล์ JSON เพิ่มเติมได้)' : ' — แนะนำให้สำรองไฟล์ทุกสัปดาห์';
             document.getElementById('set-backup-status').textContent = (last
                 ? `สำรองไฟล์ล่าสุด: ${new Date(last).toLocaleString('th-TH')}`
                 : 'ยังไม่เคยดาวน์โหลดไฟล์สำรอง') + cloudNote;
@@ -2736,12 +2882,14 @@
 
             closeModal('settings-modal');
             saveData();
+            syncSettingsToCloud();
             showToast('บันทึกการตั้งค่าเรียบร้อยแล้ว');
         }
 
         function exportBackupJSON() {
             appData.meta.lastBackup = new Date().toISOString();
             try { localStorage.setItem(STORAGE_KEY, JSON.stringify(appData)); } catch (e) {}
+            syncSettingsToCloud();
             const copy = JSON.parse(JSON.stringify(appData));
             delete copy.shopInfo.pinHash;
             const blob = new Blob([JSON.stringify(copy, null, 2)], { type: 'application/json' });
@@ -2779,6 +2927,7 @@
                         appData = clean;
                         closeModal('settings-modal');
                         saveData();
+                        pushAllCollectionsToCloud(false);
                         showToast('กู้คืนข้อมูลจากไฟล์สำรองเรียบร้อยแล้ว');
                     }, 'กู้คืนข้อมูล');
             };
@@ -2794,6 +2943,7 @@
                     appData.meta.demo = false;
                     closeModal('settings-modal');
                     saveData();
+                    pushAllCollectionsToCloud(false);
                     showToast('ล้างข้อมูลตัวอย่างแล้ว เริ่มใช้งานจริงได้เลย');
                 }, 'ล้างข้อมูล');
         }
@@ -2808,6 +2958,7 @@
                     appData.meta.demo = true;
                     closeModal('settings-modal');
                     saveData();
+                    pushAllCollectionsToCloud(false);
                     showToast('รีเซ็ตกลับเป็นข้อมูลตัวอย่างแล้ว');
                 });
         }
@@ -2820,7 +2971,6 @@
             try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
 
             if (!fbAuth) {
-                // กรณีโหลด Firebase SDK ไม่ได้ ให้แสดงฟอร์มพร้อมปุ่มออฟไลน์
                 document.getElementById('cloud-auth-loading').classList.add('hidden');
                 document.getElementById('cloud-auth-form').classList.remove('hidden');
                 updateCloudStatusUI('ERROR');
@@ -2835,6 +2985,7 @@
                     await startCloudSync(user);
                 } else {
                     if (!isOfflineMode) {
+                        clearCloudListeners();
                         currentCloudUser = null;
                         isAppUnlocked = false;
                         document.getElementById('app-shell').classList.add('hidden');
